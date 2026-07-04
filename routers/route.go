@@ -3,6 +3,7 @@ package routers
 import (
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -28,26 +29,8 @@ func SetupRouter() *gin.Engine {
 		panic("invalid AUTH_SERVICE_URL: " + err.Error())
 	}
 
-	// CORS Configuration
 	r.Use(cors.New(cors.Config{
-		AllowOrigins: []string{
-			// local dev
-			"http://localhost:3000",
-			"http://localhost:8081",
-			"http://localhost:5173",
-			"http://127.0.0.1:3000",
-			"http://127.0.0.1:8081",
-			"http://127.0.0.1:5173",
-
-			// akses lewat IP VPS (optional, kalau dipakai langsung)
-			"http://38.47.176.19",
-			"http://38.47.176.19:8081",
-			"http://38.47.176.19:8080",
-
-			// domain frontend
-			"http://gembolspwmanager.online",
-			"https://gembolspwmanager.online",
-		},
+		AllowOrigins: allowedOrigins(),
 		AllowMethods: []string{
 			"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",
 		},
@@ -82,4 +65,32 @@ func SetupRouter() *gin.Engine {
 	}
 
 	return r
+}
+
+func allowedOrigins() []string {
+	value := os.Getenv("CORS_ORIGINS")
+	if value == "" {
+		value = strings.Join([]string{
+			"http://localhost:3000",
+			"http://localhost:8081",
+			"http://localhost:5173",
+			"http://127.0.0.1:3000",
+			"http://127.0.0.1:8081",
+			"http://127.0.0.1:5173",
+			"http://38.47.176.19",
+			"http://38.47.176.19:8081",
+			"http://38.47.176.19:8080",
+			"http://gembolspwmanager.online",
+			"https://gembolspwmanager.online",
+			"https://pwmanager.handyworks.site",
+		}, ",")
+	}
+	items := strings.Split(value, ",")
+	result := make([]string, 0, len(items))
+	for _, item := range items {
+		if origin := strings.TrimSpace(item); origin != "" {
+			result = append(result, origin)
+		}
+	}
+	return result
 }
