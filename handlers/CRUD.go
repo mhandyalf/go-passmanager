@@ -1,16 +1,16 @@
 package handlers
 
 import (
-	"fmt"
+	"errors"
 	"log"
 	"net/http"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/mhandyalf/go-passmanager/models"
 	"github.com/mhandyalf/go-passmanager/repository"
-	"github.com/mhandyalf/go-passmanager/utils" // Buat file baru untuk fungsi enkripsi
-
-	"github.com/gin-gonic/gin"
+	"github.com/mhandyalf/go-passmanager/utils"
+	"gorm.io/gorm"
 )
 
 var pwdRepo repository.PasswordRepository
@@ -23,7 +23,6 @@ func InitHandlers(p repository.PasswordRepository) {
 // CreatePassword ...
 func CreatePassword(c *gin.Context) {
 	userID := c.MustGet("user_id").(uuid.UUID)
-	log.Printf("[CreatePassword] user_id=%s", userID)
 
 	var input struct {
 		Title    string `json:"title" binding:"required"`
@@ -33,19 +32,15 @@ func CreatePassword(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
-		log.Printf("[CreatePassword][ERROR] Failed to bind JSON: %v", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-	log.Printf("[CreatePassword] Input parsed: title=%s username=%s tags=%s", input.Title, input.Username, input.Tags)
 
 	encryptedPassword, err := utils.EncryptAES(input.Password)
 	if err != nil {
-		log.Printf("[CreatePassword][ERROR] Failed to encrypt password: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to encrypt password"})
 		return
 	}
-	log.Println("[CreatePassword] Password encrypted successfully")
 
 	password := models.Password{
 		Title:             input.Title,
@@ -56,7 +51,6 @@ func CreatePassword(c *gin.Context) {
 	}
 
 	if err := pwdRepo.Create(&password); err != nil {
-		log.Printf("[CreatePassword][ERROR] Failed to insert into DB: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save password"})
 		return
 	}
@@ -69,7 +63,6 @@ func GetPasswords(c *gin.Context) {
 	userID := c.MustGet("user_id").(uuid.UUID)
 	passwords, err := pwdRepo.GetByUserID(userID)
 	if err != nil {
-		log.Printf("[GetPasswords][ERROR] Failed to fetch passwords: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch passwords"})
 		return
 	}
@@ -77,8 +70,9 @@ func GetPasswords(c *gin.Context) {
 	for i := range passwords {
 		decrypted, err := utils.DecryptAES(passwords[i].EncryptedPassword)
 		if err != nil {
-			fmt.Printf("Failed to decrypt password: %v\n", err)
-			continue
+			log.Printf("[GetPasswords] failed to decrypt stored vault data")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read vault data"})
+			return
 		}
 		passwords[i].DecryptedPassword = decrypted
 	}
@@ -92,22 +86,17 @@ func UpdatePassword(c *gin.Context) {
 
 	var input models.UpdatePasswordInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 
 	var password *models.Password
-	p, err := pwdRepo.GetByID(c.Param("id"))
+	p, err := pwdRepo.GetByIDAndUserID(c.Param("id"), userID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Password not found"})
 		return
 	}
 	password = p
-
-	if password.UserID != userID {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized access"})
-		return
-	}
 
 	updates := map[string]interface{}{
 		"title":    input.Title,
@@ -124,13 +113,17 @@ func UpdatePassword(c *gin.Context) {
 		updates["encrypted_password"] = encryptedPassword
 	}
 
-	if err := pwdRepo.Update(password, updates); err != nil {
+	if err := pwdRepo.Update(password, userID, updates); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Password not found"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update password"})
 		return
 	}
 
 	// reload to return fresh data
-	updated, err := pwdRepo.GetByID(fmt.Sprint(password.ID))
+	updated, err := pwdRepo.GetByIDAndUserID(c.Param("id"), userID)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"data": password})
 		return
@@ -142,18 +135,17 @@ func UpdatePassword(c *gin.Context) {
 // DeletePassword ...
 func DeletePassword(c *gin.Context) {
 	userID := c.MustGet("user_id").(uuid.UUID)
-	p, err := pwdRepo.GetByID(c.Param("id"))
+	p, err := pwdRepo.GetByIDAndUserID(c.Param("id"), userID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Password not found"})
 		return
 	}
 
-	if p.UserID != userID {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized access"})
-		return
-	}
-
-	if err := pwdRepo.Delete(p); err != nil {
+	if err := pwdRepo.Delete(p, userID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Password not found"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete password"})
 		return
 	}

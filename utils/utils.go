@@ -4,7 +4,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -12,11 +11,9 @@ import (
 )
 
 func EncryptAES(plaintext string) (string, error) {
-	key := []byte(os.Getenv("AES_KEY"))
-	if len(key) != 32 {
-		// Hash biar selalu jadi 32 byte
-		h := sha256.Sum256(key)
-		key = h[:]
+	key, err := encryptionKey()
+	if err != nil {
+		return "", err
 	}
 
 	block, err := aes.NewCipher(key)
@@ -37,15 +34,11 @@ func EncryptAES(plaintext string) (string, error) {
 	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
 	return base64.StdEncoding.EncodeToString(ciphertext), nil
 }
-
 func DecryptAES(cipherText string) (string, error) {
-	key := []byte(os.Getenv("AES_KEY"))
-	if len(key) != 32 {
-		// fallback: hash biar jadi 32 byte
-		h := sha256.Sum256(key)
-		key = h[:]
+	key, err := encryptionKey()
+	if err != nil {
+		return "", err
 	}
-
 	data, err := base64.StdEncoding.DecodeString(cipherText)
 	if err != nil {
 		return "", fmt.Errorf("failed to decode base64: %w", err)
@@ -73,4 +66,12 @@ func DecryptAES(cipherText string) (string, error) {
 	}
 
 	return string(plainText), nil
+}
+
+func encryptionKey() ([]byte, error) {
+	key := []byte(os.Getenv("AES_KEY"))
+	if len(key) != 32 {
+		return nil, fmt.Errorf("AES_KEY must be exactly 32 bytes")
+	}
+	return key, nil
 }
